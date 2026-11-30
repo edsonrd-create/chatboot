@@ -8,7 +8,9 @@ test('Brasilia window is 15:00 inclusive through 17:20 exclusive',()=>{
 });
 test('canonical Brazilian phone and segments',()=>{
  assert.equal(normalizeRemarketingPhone(valid.phone),'5541999991234');
- assert.equal(normalizeRemarketingPhone('1234567890'),null);
+ assert.equal(normalizeRemarketingPhone('1234567890'),'551234567890');
+ assert.equal(normalizeRemarketingPhone('0034567890'),null);
+ assert.equal(normalizeRemarketingPhone('419123456'),null);
  for(const [d,s] of [[10,null],[11,'11-20'],[20,'11-20'],[21,'21-45'],[45,'21-45'],[46,'46-90'],[90,'46-90'],[91,'91+']])assert.equal(remarketingSegment(d),s);
 });
 test('fail closed for consent, blocked, optout, recent purchase and recent attempt',()=>{
