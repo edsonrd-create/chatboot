@@ -135,7 +135,7 @@ export function createNativeServer({env=process.env,fetchImpl=globalThis.fetch,d
 const qrEnabled=!freePreview&&envFlag(env.WA_QR_ENABLED);
 // Durante a migração, ausência de credenciais não autoriza apagar o histórico.
 const qrMigrationGuard=envFlag(env.WA_QR_MIGRATION_GUARD);
-const qrAutoReply=envFlag(env.WA_QR_AUTOREPLY);
+const qrAutoReply=!qrMigrationGuard&&envFlag(env.WA_QR_AUTOREPLY);
 // Homologação: se WA_QR_TEST_NUMBERS tiver números (ex.: 5541999990000,5541988887777), a IA só responde a eles.
 const qrTestNumbers=String(env.WA_QR_TEST_NUMBERS||'').split(',').map(x=>x.replace(/\D/g,'')).filter(Boolean);
 const qrVoiceEnabled=envFlag(env.WA_QR_VOICE===undefined?'false':env.WA_QR_VOICE); // opt-in: não ligar voz em números reais sem homologação
@@ -676,7 +676,7 @@ const aiCfg=aiProvider==='gemini'
           voiceFlagEnabled:qrVoiceEnabled,sendToPdv:false,productionReady:false});
       }
 const qrPath=p.match(/^\/api\/qr\/([12])\/(start|logout)$/);
-if(qrPath&&req.method==='POST'){if(!qr)return json(res,409,{error:'Conexão por QR desativada no servidor (WA_QR_ENABLED=true).'});const slot=Number(qrPath[1]);if(qrMigrationGuard&&qrPath[2]==='start')return json(res,409,{error:'Pareamento bloqueado durante a migração. Valide a identidade do número e desative a proteção somente após o corte aprovado.'});try{return json(res,200,qrPath[2]==='start'?await qr.start(slot):await qr.logout(slot));}catch(e){return json(res,503,{error:'Falha no WhatsApp QR: '+String(e.message||e).slice(0,140)});}}
+if(qrPath&&req.method==='POST'){if(!qr)return json(res,409,{error:'Conexão por QR desativada no servidor (WA_QR_ENABLED=true).'});const slot=Number(qrPath[1]);if(qrMigrationGuard)return json(res,409,{error:'Pareamento e desconexão bloqueados durante a migração. Valide a identidade do número e conclua o corte controlado antes de permitir estas operações.'});try{return json(res,200,qrPath[2]==='start'?await qr.start(slot):await qr.logout(slot));}catch(e){return json(res,503,{error:'Falha no WhatsApp QR: '+String(e.message||e).slice(0,140)});}}
 if(p==='/api/status'&&req.method==='GET')return json(res,200,status());
       if(p==='/api/operations/overview'&&req.method==='GET'){
         return json(res,200,operationalOverview(store.snapshot()));
