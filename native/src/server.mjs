@@ -133,6 +133,8 @@ export function createNativeServer({env=process.env,fetchImpl=globalThis.fetch,d
   if(!['gemini','openai'].includes(aiProvider))throw new Error('AI_PROVIDER deve ser gemini ou openai.');
   // ===== WhatsApp por QR Code (Baileys, canal NÃO oficial; ative com WA_QR_ENABLED=true) =====
 const qrEnabled=!freePreview&&envFlag(env.WA_QR_ENABLED);
+// Durante a migração, ausência de credenciais não autoriza apagar o histórico.
+const qrMigrationGuard=envFlag(env.WA_QR_MIGRATION_GUARD);
 const qrAutoReply=envFlag(env.WA_QR_AUTOREPLY);
 // Homologação: se WA_QR_TEST_NUMBERS tiver números (ex.: 5541999990000,5541988887777), a IA só responde a eles.
 const qrTestNumbers=String(env.WA_QR_TEST_NUMBERS||'').split(',').map(x=>x.replace(/\D/g,'')).filter(Boolean);
@@ -467,7 +469,18 @@ async function purgeQrSlot(slot){
   try{fs.rmSync(path.join(path.dirname(statePath),'avatars'),{recursive:true,force:true});}catch{}
   if(n)console.log(`[QR] WhatsApp ${slot} desconectado: ${n} conversas apagadas`);
 }
-if(qrEnabled){qr=qrManagerFactory({authDir:path.join(path.dirname(statePath),'wa-auth'),onIncoming:onQrIncoming,onStatus:onQrStatus,onLoggedOut:purgeQrSlot,log:x=>console.log(x)});setTimeout(()=>qr.resume?.(),1500);setTimeout(()=>resumeQrJobs().catch(()=>{}),8000);if(typeof qr.hasSession==='function')setTimeout(()=>Promise.all([1,2].filter(n=>!qr.hasSession(n)).map(purgeQrSlot)).catch(()=>{}),3000);}
+async function handleQrLoggedOut(slot){
+  if(qrMigrationGuard){console.log(`[QR] WhatsApp ${slot}: histórico preservado durante migração`);return;}
+  await purgeQrSlot(slot);
+}
+if(qrEnabled){
+  qr=qrManagerFactory({authDir:path.join(path.dirname(statePath),'wa-auth'),onIncoming:onQrIncoming,onStatus:onQrStatus,onLoggedOut:handleQrLoggedOut,log:x=>console.log(x)});
+  if(!qrMigrationGuard){
+    setTimeout(()=>qr.resume?.(),1500);
+    setTimeout(()=>resumeQrJobs().catch(()=>{}),8000);
+    if(typeof qr.hasSession==='function')setTimeout(()=>Promise.all([1,2].filter(n=>!qr.hasSession(n)).map(purgeQrSlot)).catch(()=>{}),3000);
+  }
+}
 const aiCfg=aiProvider==='gemini'
 
     ?{provider:'gemini',apiKey:env.GEMINI_API_KEY||'',model:env.GEMINI_MODEL||'gemini-3.5-flash-lite'}
@@ -663,7 +676,7 @@ const aiCfg=aiProvider==='gemini'
           voiceFlagEnabled:qrVoiceEnabled,sendToPdv:false,productionReady:false});
       }
 const qrPath=p.match(/^\/api\/qr\/([12])\/(start|logout)$/);
-if(qrPath&&req.method==='POST'){if(!qr)return json(res,409,{error:'Conexão por QR desativada no servidor (WA_QR_ENABLED=true).'});const slot=Number(qrPath[1]);try{return json(res,200,qrPath[2]==='start'?await qr.start(slot):await qr.logout(slot));}catch(e){return json(res,503,{error:'Falha no WhatsApp QR: '+String(e.message||e).slice(0,140)});}}
+if(qrPath&&req.method==='POST'){if(!qr)return json(res,409,{error:'Conexão por QR desativada no servidor (WA_QR_ENABLED=true).'});const slot=Number(qrPath[1]);if(qrMigrationGuard&&qrPath[2]==='start')return json(res,409,{error:'Pareamento bloqueado durante a migração. Valide a identidade do número e desative a proteção somente após o corte aprovado.'});try{return json(res,200,qrPath[2]==='start'?await qr.start(slot):await qr.logout(slot));}catch(e){return json(res,503,{error:'Falha no WhatsApp QR: '+String(e.message||e).slice(0,140)});}}
 if(p==='/api/status'&&req.method==='GET')return json(res,200,status());
       if(p==='/api/operations/overview'&&req.method==='GET'){
         return json(res,200,operationalOverview(store.snapshot()));
