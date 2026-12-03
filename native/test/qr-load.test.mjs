@@ -26,7 +26,14 @@ async function fixture(t, {aiDelay = 40} = {}) {
     stats.active--; session.mode = 'BOT';
     return 'resposta para: ' + message;
   };
-  const app = createNativeServer({env, dataFile: path.join(temp, 'state.json'), qrManagerFactory, respondWithAI});
+  const app = createNativeServer({
+    env: {...env, PDV_CATALOG_SYNC: 'false'},
+    dataFile: path.join(temp, 'state.json'), qrManagerFactory, respondWithAI,
+    fetchImpl: async url => {
+      if (new URL(String(url)).pathname !== '/api/v1/store') throw new Error('Unexpected external request in load test');
+      return new Response(JSON.stringify({deliveryTimeMin:40,deliveryTimeMax:60}), {status:200,headers:{'content-type':'application/json'}});
+    }
+  });
   const address = await app.start(0), url = 'http://127.0.0.1:' + address.port;
   t.after(async () => { await app.stop(); fs.rmSync(temp, {recursive: true, force: true}); });
   const login = async () => (await fetch(url + '/api/login', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({password: P})})).headers.get('set-cookie').split(';')[0];
@@ -114,4 +121,41 @@ test('desconectar apaga as conversas e mídias daquele WhatsApp e mantém o outr
   assert.equal(left.filter(t => t.slot === 1).length, 0, 'conversas do WhatsApp 01 apagadas');
   assert.equal(left.filter(t => t.slot === 2).length, 1, 'WhatsApp 02 intacto');
   assert.equal(fs.existsSync(path.join(temp, 'media', mediaFile)), false, 'mídia apagada');
+});
+
+test('migração protegida: sem credenciais QR, histórico e mídias permanecem e operações de sessão são bloqueadas', async t => {
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'guto-qr-migration-'));
+  const statePath=path.join(temp,'state.json');
+  const saved={threads:{
+    'qr1:fixture':{id:'qr1:fixture',via:'qr',slot:1,messages:[{media:'fixture.jpg'}]},
+    'qr2:fixture':{id:'qr2:fixture',via:'qr',slot:2,messages:[]}
+  }};
+  fs.writeFileSync(statePath,JSON.stringify(saved));
+  fs.mkdirSync(path.join(temp,'media'));
+  fs.writeFileSync(path.join(temp,'media','fixture.jpg'),'fixture');
+  let resumes=0, starts=0, logouts=0, notifyLogout;
+  const qrManagerFactory=({onLoggedOut})=>{
+    notifyLogout=onLoggedOut;
+    return {status:slot=>({slot,state:'disconnected'}),isConnected:()=>false,hasSession:()=>false,
+      resume:async()=>{resumes++;},start:async()=>{starts++;},logout:async()=>{logouts++;}};
+  };
+  const app=createNativeServer({env:{...env,WA_QR_MIGRATION_GUARD:'true',PDV_CATALOG_SYNC:'false'},
+    dataFile:statePath,qrManagerFactory,fetchImpl:async()=>{throw new Error('Network disabled in migration test');}});
+  const address=await app.start(0);
+  t.after(async()=>{await app.stop();fs.rmSync(temp,{recursive:true,force:true});});
+  const base='http://127.0.0.1:'+address.port;
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:P})});
+  assert.equal(login.status,200);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  for(const action of ['start','logout']){
+    const r=await fetch(base+'/api/qr/1/'+action,{method:'POST',headers:{cookie,'content-type':'application/json'},body:'{}'});
+    assert.equal(r.status,409);
+  }
+  await notifyLogout(1);
+  await sleep(3400);
+  assert.equal(resumes,0);
+  assert.equal(starts,0);
+  assert.equal(logouts,0);
+  assert.deepEqual(app.store.snapshot().threads,saved.threads);
+  assert.equal(fs.existsSync(path.join(temp,'media','fixture.jpg')),true);
 });
